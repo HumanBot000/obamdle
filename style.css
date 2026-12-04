@@ -1,0 +1,303 @@
+:root {
+    --bg: #121213;
+    --surface: #1e1e20;
+    --border: #3a3a3c;
+    --text: #ffffff;
+    --muted: #818384;
+    --accent: #3b82f6;
+    --green: #538d4e;
+    --red: #b91c1c;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+    background-color: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+}
+
+header {
+    width: 100%;
+    border-bottom: 1px solid var(--border);
+    padding: 12px 16px;
+}
+
+.header-inner {
+    max-width: 500px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+h1 {
+    font-size: 1.5rem;
+    letter-spacing: 0.15em;
+    font-weight: 800;
+}
+
+.icon-btn {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text);
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 1rem;
+}
+
+main {
+    width: 100%;
+    max-width: 440px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.puzzle-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.image-container {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#puzzle-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+#image-fallback {
+    text-align: center;
+    color: var(--muted);
+    padding: 20px;
+}
+
+/* Form & Autocomplete */
+#guess-form {
+    display: flex;
+    gap: 8px;
+}
+
+.autocomplete-wrapper {
+    position: relative;
+    flex: 1;
+}
+
+#guess-input {
+    width: 100%;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-size: 1rem;
+}
+
+#guess-input:focus {
+    outline: 2px solid var(--accent);
+}
+
+#submit-btn, .primary-btn {
+    padding: 12px 18px;
+    background: var(--accent);
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+#submit-btn:disabled {
+    background: var(--border);
+    cursor: not-allowed;
+}
+
+.autocomplete-items {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top: none;
+    border-radius: 0 0 6px 6px;
+    list-style: none;
+    max-height: 210px;
+    overflow-y: auto;
+    z-index: 50;
+}
+
+.autocomplete-items li {
+    padding: 10px 12px;
+    cursor: pointer;
+    border-bottom: 1px solid #2a2a2d;
+}
+
+.autocomplete-items li:hover,
+.autocomplete-items li.active {
+    background: var(--accent);
+}
+
+/* Guess History */
+.guess-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.guess-slot {
+    height: 38px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.guess-slot.wrong {
+    background: rgba(185, 28, 28, 0.25);
+    border-color: var(--red);
+}
+
+.guess-slot.correct {
+    background: var(--green);
+    border-color: var(--green);
+}
+
+/* Result Banner */
+.result-banner {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.copy-confirm {
+    color: #4ade80;
+    font-size: 0.85rem;
+}
+
+/* Modals */
+.modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 100;
+}
+
+.modal-content {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    max-width: 400px;
+    width: 100%;
+    position: relative;
+}
+
+.modal-content h2 {
+    margin-bottom: 14px;
+}
+
+.modal-content ul {
+    padding-left: 18px;
+    line-height: 1.6;
+    color: #d4d4d8;
+    margin-top: 8px;
+}
+
+.close-modal {
+    position: absolute;
+    top: 12px;
+    right: 16px;
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-size: 1.5rem;
+    cursor: pointer;
+}
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    text-align: center;
+    margin-bottom: 18px;
+}
+
+.stat-box span {
+    display: block;
+    font-size: 1.5rem;
+    font-weight: 800;
+}
+
+.stat-box label {
+    font-size: 0.7rem;
+    color: var(--muted);
+}
+
+.dist-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: 0.85rem;
+}
+
+.dist-bar {
+    background: var(--green);
+    padding: 2px 8px;
+    border-radius: 4px;
+    min-width: 24px;
+    text-align: right;
+    font-weight: 700;
+}
+
+.hidden {
+    display: none !important;
+}
+
+#puzzle-canvas,
+#reveal-gif {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
