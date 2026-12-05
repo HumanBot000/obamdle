@@ -135,8 +135,8 @@ def upload_puzzle(puzzle_id, r2):
 
     files = [
         ("obamified.png", "image.png", "image/png"),
-        ("metadata.json", "metadata.json", "application/json"),
         ("source.png", "source.png", "image/png"),
+        ("metadata.json", "metadata.json", "application/json"),
     ]
 
     for local_name, remote_name, content_type in files:
@@ -247,4 +247,4 @@ if __name__ == "__main__":
         config=Config(signature_version="s3v4"),
     )
 
-    create_puzzle(r2, max_retries=2, grid=128)
+    create_puzzle(r2, max_retries=2, grid=256)

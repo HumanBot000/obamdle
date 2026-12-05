@@ -1,27 +1,32 @@
-
 const CONFIG = {
     R2_PUBLIC_BASE_URL: "https://pub-f7065900ed094444acf9eeaee6958d58.r2.dev",
-    LATEST_PUZZLE_ID: 1,
     FIRST_PUZZLE_ID: 1,
-    CELEBRITIES_URL: "data/celebrities.json",
-    ARCHIVE_PAGE_SIZE: 20
+    CELEBRITIES_URL: "data/celebrities.json"
 };
 
 const MAX_GUESSES = 3;
-const REVEAL_ALPHAS = [0, 0.14, 0.28, 0.42, 0.56, 1.0];
+
+const REVEAL_STAGES = [
+    { alpha: 0 },
+    { alpha: 0.5, res: 0.05 },
+    { alpha: 0.85, res: 0.14 }
+];
 
 const STORAGE_KEY = "obamdle_states_v2";
+const LATEST_HINT_KEY = "obamdle_latest_hint";
 
 let celebrities = [];
+let latestPuzzleId = null;
 let currentPuzzle = null;
-let currentPuzzleId = CONFIG.LATEST_PUZZLE_ID;
+let currentPuzzleId = null;
 let gameState = null;
 let obamaImgObj = null;
 let sourceImgObj = null;
 let activeDropdownIndex = -1;
-let archiveOffset = 0;
-let archiveLoading = false;
 let toastTimeout = null;
+let lastFocused = null;
+
+const metadataCache = new Map();
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,6 +39,8 @@ const autocompleteList = $("autocomplete-list");
 const revealCanvas = document.createElement("canvas");
 const revealCtx = revealCanvas.getContext("2d");
 
+/* ---------- helpers ---------- */
+
 function normalizeName(value) {
     return value
         .normalize("NFD")
@@ -44,50 +51,12 @@ function normalizeName(value) {
         .trim();
 }
 
-function getCelebrityName(person) {
-    return typeof person === "string" ? person : person.name;
-}
-
-function getCelebrityNames() {
-    return celebrities
-        .map(getCelebrityName)
-        .filter(Boolean);
+function plural(count, word) {
+    return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
 function getPuzzleUrl(id, filename) {
     return `${CONFIG.R2_PUBLIC_BASE_URL.replace(/\/$/, "")}/puzzles/${id}/${filename}`;
-}
-
-function getPuzzleMetadataUrl(id) {
-    return getPuzzleUrl(id, "metadata.json");
-}
-
-function getStoredStates() {
-    try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-    } catch {
-        return {};
-    }
-}
-
-function saveStoredStates(states) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(states));
-}
-
-function getPuzzleState(id) {
-    const states = getStoredStates();
-
-    return states[id] || {
-        guesses: [],
-        status: "playing",
-        completedAt: null
-    };
-}
-
-function savePuzzleState() {
-    const states = getStoredStates();
-    states[currentPuzzleId] = gameState;
-    saveStoredStates(states);
 }
 
 function decodeAnswer(encoded) {
@@ -97,11 +66,10 @@ function decodeAnswer(encoded) {
 }
 
 function formatDate(value) {
-    if (!value) return "Unknown date";
+    if (!value) return "";
 
     const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) return "Unknown date";
+    if (Number.isNaN(date.getTime())) return "";
 
     return new Intl.DateTimeFormat("en", {
         day: "numeric",
@@ -117,20 +85,138 @@ function showToast(message) {
     toast.classList.add("visible");
 
     clearTimeout(toastTimeout);
-    toastTimeout = setTimeout(() => {
-        toast.classList.remove("visible");
-    }, 2300);
+    toastTimeout = setTimeout(() => toast.classList.remove("visible"), 2300);
 }
 
-function showError(message) {
-    $("image-loading").classList.add("hidden");
-    canvas.classList.add("hidden");
-    $("source-image").classList.add("hidden");
-    $("image-fallback").classList.remove("hidden");
-    $("fallback-path").textContent = message;
+function setInputsEnabled(enabled) {
+    guessInput.disabled = !enabled;
+    submitBtn.disabled = !enabled;
+}
 
-    guessInput.disabled = true;
-    submitBtn.disabled = true;
+/* ---------- storage ---------- */
+
+function getStoredStates() {
+    try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    } catch {
+        return {};
+    }
+}
+
+function saveStoredStates(states) {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(states));
+    } catch {
+        showToast("Couldn't save your progress in this browser.");
+    }
+}
+
+function getPuzzleState(id) {
+    return getStoredStates()[id] || {
+        guesses: [],
+        status: "playing",
+        completedAt: null
+    };
+}
+
+function savePuzzleState() {
+    const states = getStoredStates();
+    states[currentPuzzleId] = gameState;
+    saveStoredStates(states);
+}
+
+function getPuzzleStatus(id) {
+    const status = getPuzzleState(id).status;
+    return status === "won" || status === "lost" ? status : "";
+}
+
+/* ---------- celebrities ---------- */
+
+function buildCelebrityIndex(list) {
+    const seen = new Set();
+    const index = [];
+
+    for (const person of list) {
+        const name = typeof person === "string" ? person : person?.name;
+        if (!name) continue;
+
+        const norm = normalizeName(name);
+        if (seen.has(norm)) continue;
+
+        seen.add(norm);
+        index.push({ name, norm });
+    }
+
+    return index;
+}
+
+async function tryFetchMetadata(id) {
+    if (metadataCache.has(id)) return metadataCache.get(id);
+
+    const response = await fetch(getPuzzleUrl(id, "metadata.json"), { cache: "no-cache" });
+
+    if (response.status === 404 || response.status === 403) return null;
+
+    if (!response.ok) {
+        throw new Error(`Could not reach the puzzle server (${response.status}).`);
+    }
+
+    const metadata = await response.json();
+    metadataCache.set(id, metadata);
+    return metadata;
+}
+async function discoverLatestPuzzleId() {
+    const first = CONFIG.FIRST_PUZZLE_ID;
+
+    if (!(await tryFetchMetadata(first))) {
+        throw new Error("There are no puzzles in the bucket yet.");
+    }
+
+    let low = first;
+
+    try {
+        const hint = Number(localStorage.getItem(LATEST_HINT_KEY));
+        if (Number.isInteger(hint) && hint > low && await tryFetchMetadata(hint)) {
+            low = hint;
+        }
+    } catch { /* ignore storage problems */ }
+
+    let step = 1;
+
+    while (await tryFetchMetadata(low + step)) {
+        low += step;
+        step *= 2;
+
+        if (step > 1 << 20) throw new Error("Could not determine the latest puzzle.");
+    }
+
+    let high = low + step;
+
+    while (high - low > 1) {
+        const mid = low + Math.floor((high - low) / 2);
+
+        if (await tryFetchMetadata(mid)) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+
+    try {
+        localStorage.setItem(LATEST_HINT_KEY, String(low));
+    } catch { /* ignore */ }
+
+    return low;
+}
+
+function loadImage(url) {
+    return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.crossOrigin = "anonymous";
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error(`Unable to load ${url}`));
+        image.src = url;
+    });
 }
 
 function showLoading() {
@@ -140,44 +226,32 @@ function showLoading() {
     $("source-image").classList.add("hidden");
 }
 
-function loadImage(url) {
-    return new Promise((resolve, reject) => {
-        const image = new Image();
-
-        image.crossOrigin = "anonymous";
-
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error(`Unable to load ${url}`));
-
-        image.src = url;
-    });
-}
-
-async function fetchPuzzleMetadata(id) {
-    const response = await fetch(getPuzzleMetadataUrl(id));
-
-    if (!response.ok) {
-        throw new Error(`Puzzle ${id} does not exist (${response.status}).`);
-    }
-
-    return response.json();
+function showError(message) {
+    $("image-loading").classList.add("hidden");
+    canvas.classList.add("hidden");
+    $("source-image").classList.add("hidden");
+    $("image-fallback").classList.remove("hidden");
+    $("fallback-path").textContent = message;
+    $("status-line").textContent = "";
+    setInputsEnabled(false);
 }
 
 async function loadPuzzle(id, updateUrl = true) {
     if (!Number.isInteger(id) ||
         id < CONFIG.FIRST_PUZZLE_ID ||
-        id > CONFIG.LATEST_PUZZLE_ID) {
+        id > latestPuzzleId) {
         showToast("That puzzle does not exist.");
         return;
     }
 
     showLoading();
-    guessInput.disabled = true;
-    submitBtn.disabled = true;
+    setInputsEnabled(false);
     closeAutocomplete();
 
     try {
-        const metadata = await fetchPuzzleMetadata(id);
+        const metadata = await tryFetchMetadata(id);
+
+        if (!metadata) throw new Error(`Puzzle ${id} could not be found.`);
 
         const [obamified, source] = await Promise.all([
             loadImage(getPuzzleUrl(id, "image.png")),
@@ -190,9 +264,7 @@ async function loadPuzzle(id, updateUrl = true) {
         sourceImgObj = source;
         gameState = getPuzzleState(id);
 
-        if (!Array.isArray(gameState.guesses)) {
-            gameState.guesses = [];
-        }
+        if (!Array.isArray(gameState.guesses)) gameState.guesses = [];
 
         if (!["playing", "won", "lost"].includes(gameState.status)) {
             gameState.status = "playing";
@@ -201,13 +273,10 @@ async function loadPuzzle(id, updateUrl = true) {
         canvas.width = obamaImgObj.naturalWidth || 512;
         canvas.height = obamaImgObj.naturalHeight || 512;
 
-        revealCanvas.width = canvas.width;
-        revealCanvas.height = canvas.height;
-
         if (updateUrl) {
             const url = new URL(window.location.href);
 
-            if (id === CONFIG.LATEST_PUZZLE_ID) {
+            if (id === latestPuzzleId) {
                 url.searchParams.delete("puzzle");
             } else {
                 url.searchParams.set("puzzle", id);
@@ -216,63 +285,46 @@ async function loadPuzzle(id, updateUrl = true) {
             window.history.pushState({ puzzleId: id }, "", url);
         }
 
-        renderGame();
-        updateArchiveActiveState();
-
         $("image-loading").classList.add("hidden");
         $("image-fallback").classList.add("hidden");
 
-        guessInput.disabled = gameState.status !== "playing";
-        submitBtn.disabled = gameState.status !== "playing";
-
+        renderGame();
+        renderArchive();
     } catch (error) {
         console.error("Puzzle loading failed:", error);
         showError(error.message);
     }
 }
 
+/* ---------- rendering ---------- */
+
 function drawCanvasStage(wrongGuesses) {
     if (!obamaImgObj || !sourceImgObj) return;
 
     const width = canvas.width;
     const height = canvas.height;
-
-    const alpha = REVEAL_ALPHAS[
-        Math.min(wrongGuesses, REVEAL_ALPHAS.length - 1)
-    ];
+    const stage = REVEAL_STAGES[Math.min(wrongGuesses, REVEAL_STAGES.length - 1)];
 
     ctx.clearRect(0, 0, width, height);
     ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(obamaImgObj, 0, 0, width, height);
 
-    if (alpha <= 0) return;
+    if (!stage.alpha) return;
 
-    const pixelScale = Math.max(0.08, alpha * 0.45);
-    const tempWidth = Math.max(1, Math.floor(width * pixelScale));
-    const tempHeight = Math.max(1, Math.floor(height * pixelScale));
+    const smallW = Math.max(1, Math.round(width * stage.res));
+    const smallH = Math.max(1, Math.round(height * stage.res));
 
-    revealCtx.clearRect(0, 0, width, height);
-    revealCtx.imageSmoothingEnabled = false;
-    revealCtx.drawImage(sourceImgObj, 0, 0, tempWidth, tempHeight);
+    revealCanvas.width = smallW;
+    revealCanvas.height = smallH;
+    revealCtx.imageSmoothingEnabled = true;
+    revealCtx.drawImage(sourceImgObj, 0, 0, smallW, smallH);
 
     ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(revealCanvas, 0, 0, width, height);
+    ctx.globalAlpha = stage.alpha;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(revealCanvas, 0, 0, smallW, smallH, 0, 0, width, height);
     ctx.restore();
-}
-
-function updateRevealProgress() {
-    const wrongGuesses = gameState.guesses.length;
-    const alpha = REVEAL_ALPHAS[
-        Math.min(wrongGuesses, REVEAL_ALPHAS.length - 1)
-    ];
-
-    const percentage = Math.round((1 - alpha) * 100);
-
-    $("progress-fill").style.width = `${100 - percentage}%`;
-    $("reveal-percentage").textContent = `${percentage}%`;
 }
 
 function renderGame() {
@@ -282,43 +334,32 @@ function renderGame() {
     const isPlaying = gameState.status === "playing";
     const wrongGuesses = gameState.guesses.length;
 
-    $("puzzle-number").textContent = `#${currentPuzzleId}`;
+    $("puzzle-number").textContent = `No. ${currentPuzzleId}`;
     $("puzzle-date").textContent = formatDate(currentPuzzle.generation_time);
-    $("step-indicator").textContent = isPlaying
-        ? `${MAX_GUESSES - wrongGuesses} guesses left`
-        : "Puzzle completed";
-
-    $("guess-counter").textContent =
-        `${wrongGuesses} / ${MAX_GUESSES}`;
 
     if (isPlaying) {
-        $("source-image").classList.add("hidden");
-        $("reveal-gif")?.classList.add("hidden");
-        canvas.classList.remove("hidden");
+        const left = MAX_GUESSES - wrongGuesses;
+        $("status-line").textContent = `${plural(left, "guess")} remaining`;
 
+        $("source-image").classList.add("hidden");
+        canvas.classList.remove("hidden");
         drawCanvasStage(wrongGuesses);
-        updateRevealProgress();
+
+        $("result").classList.add("hidden");
     } else {
+        $("status-line").textContent = "Puzzle complete";
+
         canvas.classList.add("hidden");
 
         const sourceImage = $("source-image");
         sourceImage.src = getPuzzleUrl(currentPuzzleId, "source.png");
         sourceImage.classList.remove("hidden");
 
-        $("progress-fill").style.width = "100%";
-        $("reveal-percentage").textContent = "0%";
-
         renderResult(answer);
     }
 
     renderGuessList(answer);
-
-    guessInput.disabled = !isPlaying;
-    submitBtn.disabled = !isPlaying;
-
-    if (isPlaying) {
-        $("result-banner").classList.add("hidden");
-    }
+    setInputsEnabled(isPlaying);
 }
 
 function renderGuessList(answer) {
@@ -327,42 +368,42 @@ function renderGuessList(answer) {
 
     for (let i = 0; i < MAX_GUESSES; i++) {
         const guess = gameState.guesses[i];
-        const slot = document.createElement("div");
+        const row = document.createElement("li");
+        row.className = "guess-row";
 
-        slot.className = "guess-slot";
+        const index = document.createElement("span");
+        index.className = "guess-index";
+        index.textContent = i + 1;
+
+        const name = document.createElement("span");
+        name.className = "guess-name";
+
+        const tag = document.createElement("span");
+        tag.className = "guess-tag";
 
         if (!guess) {
-            slot.classList.add("empty");
-            slot.innerHTML = `<span>Attempt ${i + 1}</span><span>—</span>`;
+            row.classList.add("empty");
+            name.textContent = "—";
         } else {
             const correct = normalizeName(guess) === normalizeName(answer);
-
-            slot.classList.add(correct ? "correct" : "wrong");
-
-            const name = document.createElement("span");
+            row.classList.add(correct ? "correct" : "wrong");
             name.textContent = guess;
-
-            const symbol = document.createElement("span");
-            symbol.className = "guess-symbol";
-            symbol.textContent = correct ? "✓" : "✕";
-
-            slot.append(name, symbol);
+            tag.textContent = correct ? "Correct" : "Not them";
         }
 
-        list.appendChild(slot);
+        row.append(index, name, tag);
+        list.appendChild(row);
     }
 }
 
 function renderResult(answer) {
     const won = gameState.status === "won";
 
-    $("result-banner").classList.remove("hidden");
-    $("result-icon").textContent = won ? "✓" : "!";
-    $("result-title").textContent = won
-        ? "You got it!"
-        : "Better luck next time.";
-
-    $("result-answer").textContent = `The answer was ${answer}.`;
+    $("result").classList.remove("hidden");
+    $("result-kicker").textContent = won
+        ? `Solved in ${plural(gameState.guesses.length, "guess")}. It was`
+        : "Out of guesses. It was";
+    $("result-answer").textContent = answer;
 
     const link = $("wikidata-link");
 
@@ -374,35 +415,31 @@ function renderResult(answer) {
     }
 }
 
+/* ---------- guessing ---------- */
+
 function handleGuessSubmit(event) {
     event.preventDefault();
 
     if (!gameState || gameState.status !== "playing") return;
 
-    const input = guessInput.value.trim();
-    const normalized = normalizeName(input);
-
-    const matched = getCelebrityNames().find(
-        name => normalizeName(name) === normalized
-    );
+    const normalized = normalizeName(guessInput.value);
+    const matched = celebrities.find(person => person.norm === normalized);
 
     if (!matched) {
-        showToast("Please select a person from the suggestions.");
+        showToast("Please pick a name from the suggestions.");
         return;
     }
 
-    if (gameState.guesses.some(
-        guess => normalizeName(guess) === normalizeName(matched)
-    )) {
+    if (gameState.guesses.some(guess => normalizeName(guess) === matched.norm)) {
         showToast("You already guessed that person.");
         return;
     }
 
-    gameState.guesses.push(matched);
+    gameState.guesses.push(matched.name);
 
-    const answer = decodeAnswer(currentPuzzle.answer);
+    const answer = normalizeName(decodeAnswer(currentPuzzle.answer));
 
-    if (normalizeName(matched) === normalizeName(answer)) {
+    if (matched.norm === answer) {
         gameState.status = "won";
         gameState.completedAt = new Date().toISOString();
     } else if (gameState.guesses.length >= MAX_GUESSES) {
@@ -419,6 +456,8 @@ function handleGuessSubmit(event) {
     renderArchive();
 }
 
+/* ---------- autocomplete ---------- */
+
 function updateAutocomplete() {
     const query = normalizeName(guessInput.value);
 
@@ -430,8 +469,16 @@ function updateAutocomplete() {
         return;
     }
 
-    const matches = getCelebrityNames()
-        .filter(name => normalizeName(name).includes(query))
+    const guessed = new Set(gameState.guesses.map(normalizeName));
+
+    const matches = celebrities
+        .filter(person => person.norm.includes(query) && !guessed.has(person.norm))
+        .map(person => ({
+            person,
+            rank: person.norm.startsWith(query) ? 0 :
+                person.norm.includes(` ${query}`) ? 1 : 2
+        }))
+        .sort((a, b) => a.rank - b.rank)
         .slice(0, 8);
 
     if (!matches.length) {
@@ -439,12 +486,13 @@ function updateAutocomplete() {
         return;
     }
 
-    matches.forEach(name => {
+    matches.forEach(({ person }) => {
         const item = document.createElement("li");
-        item.textContent = name;
-
-        item.addEventListener("click", () => {
-            guessInput.value = name;
+        item.textContent = person.name;
+        item.setAttribute("role", "option");
+        item.addEventListener("mousedown", (event) => {
+            event.preventDefault();
+            guessInput.value = person.name;
             closeAutocomplete();
             guessInput.focus();
         });
@@ -453,10 +501,12 @@ function updateAutocomplete() {
     });
 
     autocompleteList.classList.remove("hidden");
+    guessInput.setAttribute("aria-expanded", "true");
 }
 
 function closeAutocomplete() {
     autocompleteList.classList.add("hidden");
+    guessInput.setAttribute("aria-expanded", "false");
     activeDropdownIndex = -1;
 }
 
@@ -465,74 +515,64 @@ function highlightAutocomplete(items) {
         item.classList.toggle("active", index === activeDropdownIndex);
     });
 
-    if (items[activeDropdownIndex]) {
-        items[activeDropdownIndex].scrollIntoView({
-            block: "nearest"
-        });
-    }
+    items[activeDropdownIndex]?.scrollIntoView({ block: "nearest" });
 }
+
+/* ---------- statistics ---------- */
 
 function getStatistics() {
     const states = getStoredStates();
+    const completed = new Map();
 
-    const completed = Object.entries(states)
-        .filter(([, state]) => state.status === "won" || state.status === "lost")
-        .map(([id, state]) => ({
-            id: Number(id),
-            state
-        }))
-        .sort((a, b) => a.id - b.id);
+    for (const [id, state] of Object.entries(states)) {
+        if (state.status === "won" || state.status === "lost") {
+            completed.set(Number(id), state);
+        }
+    }
+
+    const ids = [...completed.keys()].sort((a, b) => a - b);
 
     const stats = {
-        played: completed.length,
-        wins: completed.filter(item => item.state.status === "won").length,
-        distribution: [0, 0, 0, 0, 0, 0],
+        played: ids.length,
+        wins: 0,
+        distribution: new Array(MAX_GUESSES).fill(0),
+        winGuessTotal: 0,
         currentStreak: 0,
         maxStreak: 0
     };
 
-    for (const item of completed) {
-        if (item.state.status === "won") {
-            const count = item.state.guesses.length;
+    let run = 0;
+    let previous = null;
 
-            if (count >= 1 && count <= MAX_GUESSES) {
-                stats.distribution[count - 1]++;
-            }
-        }
-    }
+    for (const id of ids) {
+        const state = completed.get(id);
+        const won = state.status === "won";
 
-    let streak = 0;
-    let previousId = null;
+        if (won) {
+            stats.wins++;
 
-    for (const item of completed) {
-        if (previousId !== null && item.id !== previousId + 1) {
-            streak = 0;
+            const count = state.guesses.length;
+            stats.winGuessTotal += count;
+
+            if (count >= 1 && count <= MAX_GUESSES) stats.distribution[count - 1]++;
         }
 
-        if (item.state.status === "won") {
-            streak++;
-            stats.maxStreak = Math.max(stats.maxStreak, streak);
+        if (won) {
+            run = previous !== null && id === previous + 1 && run > 0 ? run + 1 : 1;
+            stats.maxStreak = Math.max(stats.maxStreak, run);
         } else {
-            streak = 0;
+            run = 0;
         }
 
-        previousId = item.id;
+        previous = id;
     }
 
-    const highestCompleted = completed.at(-1);
+    if (latestPuzzleId !== null) {
+        let id = completed.has(latestPuzzleId) ? latestPuzzleId : latestPuzzleId - 1;
 
-    if (highestCompleted) {
-        let expectedId = highestCompleted.id;
-
-        for (let i = completed.length - 1; i >= 0; i--) {
-            const item = completed[i];
-
-            if (item.id !== expectedId || item.state.status !== "won") {
-                break;
-            }
-
+        while (completed.get(id)?.status === "won") {
             stats.currentStreak++;
-            expectedId--;
+            id--;
         }
     }
 
@@ -546,9 +586,12 @@ function renderStatsModal() {
     $("stat-win-pct").textContent = stats.played
         ? `${Math.round(stats.wins / stats.played * 100)}%`
         : "0%";
-
     $("stat-streak").textContent = stats.currentStreak;
     $("stat-max-streak").textContent = stats.maxStreak;
+
+    $("stat-average").textContent = stats.wins
+        ? `Average: ${(stats.winGuessTotal / stats.wins).toFixed(1)} guesses per win.`
+        : "";
 
     const chart = $("distribution-chart");
     chart.replaceChildren();
@@ -563,8 +606,8 @@ function renderStatsModal() {
         label.textContent = index + 1;
 
         const bar = document.createElement("div");
-        bar.className = "dist-bar";
-        bar.style.width = `${Math.max(4, count / maxValue * 100)}%`;
+        bar.className = "dist-bar" + (count ? "" : " zero");
+        bar.style.width = `${Math.max(7, count / maxValue * 100)}%`;
         bar.textContent = count;
 
         row.append(label, bar);
@@ -572,29 +615,26 @@ function renderStatsModal() {
     });
 }
 
+/* ---------- sharing ---------- */
+
 function generateShareText() {
-    const answer = decodeAnswer(currentPuzzle.answer);
+    const answer = normalizeName(decodeAnswer(currentPuzzle.answer));
     const won = gameState.status === "won";
 
     const squares = gameState.guesses.map(guess =>
-        normalizeName(guess) === normalizeName(answer) ? "🟩" : "🟥"
+        normalizeName(guess) === answer ? "🟩" : "🟥"
     );
 
-    while (squares.length < MAX_GUESSES) {
-        squares.push("⬛");
-    }
+    while (squares.length < MAX_GUESSES) squares.push("⬛");
 
-    const score = won
-        ? `${gameState.guesses.length}/${MAX_GUESSES}`
-        : `X/${MAX_GUESSES}`;
-
+    const score = won ? `${gameState.guesses.length}/${MAX_GUESSES}` : `X/${MAX_GUESSES}`;
     const shareUrl = new URL(window.location.origin + window.location.pathname);
 
-    if (currentPuzzleId !== CONFIG.LATEST_PUZZLE_ID) {
+    if (currentPuzzleId !== latestPuzzleId) {
         shareUrl.searchParams.set("puzzle", currentPuzzleId);
     }
 
-    return `Obamdle #${currentPuzzleId} ${score}\n${squares.join("")}\n${shareUrl}`;
+    return `Obamdle No. ${currentPuzzleId} ${score}\n${squares.join("")}\n${shareUrl}`;
 }
 
 async function shareResult() {
@@ -602,7 +642,6 @@ async function shareResult() {
 
     try {
         await navigator.clipboard.writeText(text);
-        showToast("Result copied to clipboard.");
     } catch {
         const textarea = document.createElement("textarea");
         textarea.value = text;
@@ -610,132 +649,63 @@ async function shareResult() {
         textarea.select();
         document.execCommand("copy");
         textarea.remove();
-        showToast("Result copied to clipboard.");
-    }
-}
-
-function getPuzzleStatus(id) {
-    const state = getPuzzleState(id);
-
-    if (state.status === "won") return "won";
-    if (state.status === "lost") return "lost";
-
-    return "";
-}
-
-async function loadArchivePage() {
-    if (archiveLoading) return;
-
-    archiveLoading = true;
-
-    const list = $("archive-list");
-    const startId = CONFIG.LATEST_PUZZLE_ID - archiveOffset;
-    const endId = Math.max(
-        CONFIG.FIRST_PUZZLE_ID,
-        startId - CONFIG.ARCHIVE_PAGE_SIZE + 1
-    );
-
-    const ids = [];
-
-    for (let id = startId; id >= endId; id--) {
-        if (id !== currentPuzzleId) ids.push(id);
     }
 
-    if (!archiveOffset) {
-        list.replaceChildren();
-    }
-
-    const results = await Promise.allSettled(
-        ids.map(async id => ({
-            id,
-            metadata: await fetchPuzzleMetadata(id)
-        }))
-    );
-
-    results.forEach(result => {
-        if (result.status !== "fulfilled") return;
-
-        const { id, metadata } = result.value;
-        const item = document.createElement("button");
-
-        item.type = "button";
-        item.className = "archive-item";
-        item.dataset.puzzleId = id;
-
-        const main = document.createElement("span");
-        main.className = "archive-item-main";
-
-        const title = document.createElement("strong");
-        title.textContent = `Puzzle #${id}`;
-
-        const date = document.createElement("small");
-        date.textContent = formatDate(metadata.generation_time);
-
-        main.append(title, date);
-
-        const status = document.createElement("span");
-        status.className = `archive-item-status ${getPuzzleStatus(id)}`;
-        status.textContent = getPuzzleStatus(id) === "won"
-            ? "✓"
-            : getPuzzleStatus(id) === "lost"
-                ? "✕"
-                : "→";
-
-        item.append(main, status);
-
-        item.addEventListener("click", () => {
-            loadPuzzle(id);
-            closeArchive();
-        });
-
-        list.appendChild(item);
-    });
-
-    archiveOffset += CONFIG.ARCHIVE_PAGE_SIZE;
-
-    $("archive-count").textContent =
-        `${list.children.length} loaded`;
-
-    $("load-more-btn").classList.toggle(
-        "hidden",
-        endId <= CONFIG.FIRST_PUZZLE_ID
-    );
-
-    archiveLoading = false;
-    updateArchiveActiveState();
+    showToast("Result copied to clipboard.");
 }
+
+/* ---------- archive ---------- */
 
 function renderArchive() {
-    document.querySelectorAll(".archive-item").forEach(item => {
-        const id = Number(item.dataset.puzzleId);
+    if (latestPuzzleId === null) return;
+
+    const grid = $("archive-grid");
+    grid.replaceChildren();
+
+    let completedCount = 0;
+
+    for (let id = latestPuzzleId; id >= CONFIG.FIRST_PUZZLE_ID; id--) {
         const status = getPuzzleStatus(id);
-        const statusElement = item.querySelector(".archive-item-status");
+        if (status) completedCount++;
 
-        statusElement.className = `archive-item-status ${status}`;
-        statusElement.textContent = status === "won"
-            ? "✓"
-            : status === "lost"
-                ? "✕"
-                : "→";
-    });
-}
+        const tile = document.createElement("button");
+        tile.type = "button";
+        tile.className = "tile";
+        if (status) tile.classList.add(status);
+        if (id === currentPuzzleId) tile.classList.add("current");
 
-function updateArchiveActiveState() {
-    document.querySelectorAll(".archive-item").forEach(item => {
-        item.classList.toggle(
-            "active",
-            Number(item.dataset.puzzleId) === currentPuzzleId
+        tile.textContent = id;
+        tile.setAttribute(
+            "aria-label",
+            `Puzzle ${id}${status === "won" ? ", solved" : status === "lost" ? ", missed" : ""}`
         );
-    });
+
+        tile.addEventListener("click", () => {
+            closeModal("archive-modal");
+            loadPuzzle(id);
+        });
+
+        grid.appendChild(tile);
+    }
+
+    $("archive-summary").textContent =
+        `${completedCount} of ${latestPuzzleId} puzzles completed.`;
 }
 
-function openArchive() {
-    $("archive-panel").classList.add("open");
+/* ---------- modals ---------- */
+
+function openModal(id) {
+    lastFocused = document.activeElement;
+    $(id).classList.remove("hidden");
+    $(id).querySelector(".close-modal")?.focus();
 }
 
-function closeArchive() {
-    $("archive-panel").classList.remove("open");
+function closeModal(id) {
+    $(id).classList.add("hidden");
+    lastFocused?.focus?.();
 }
+
+/* ---------- setup ---------- */
 
 function setupEventListeners() {
     $("guess-form").addEventListener("submit", handleGuessSubmit);
@@ -743,6 +713,11 @@ function setupEventListeners() {
 
     guessInput.addEventListener("keydown", event => {
         const items = [...autocompleteList.querySelectorAll("li")];
+
+        if (event.key === "Escape") {
+            closeAutocomplete();
+            return;
+        }
 
         if (!items.length) return;
 
@@ -752,79 +727,112 @@ function setupEventListeners() {
             highlightAutocomplete(items);
         } else if (event.key === "ArrowUp") {
             event.preventDefault();
-            activeDropdownIndex =
-                (activeDropdownIndex - 1 + items.length) % items.length;
+            activeDropdownIndex = (activeDropdownIndex - 1 + items.length) % items.length;
             highlightAutocomplete(items);
         } else if (event.key === "Enter" && activeDropdownIndex >= 0) {
             event.preventDefault();
             guessInput.value = items[activeDropdownIndex].textContent;
             closeAutocomplete();
-        } else if (event.key === "Escape") {
-            closeAutocomplete();
         }
     });
 
     document.addEventListener("click", event => {
-        if (!event.target.closest(".autocomplete-wrapper")) {
-            closeAutocomplete();
-        }
+        if (!event.target.closest(".autocomplete-wrapper")) closeAutocomplete();
     });
 
     $("share-btn").addEventListener("click", shareResult);
 
     $("stats-btn").addEventListener("click", () => {
         renderStatsModal();
-        $("stats-modal").classList.remove("hidden");
+        openModal("stats-modal");
     });
 
-    $("help-btn").addEventListener("click", () => {
-        $("help-modal").classList.remove("hidden");
+    $("help-btn").addEventListener("click", () => openModal("help-modal"));
+
+    $("archive-btn").addEventListener("click", () => {
+        renderArchive();
+        openModal("archive-modal");
     });
 
-    $("archive-btn").addEventListener("click", openArchive);
-    $("close-archive-btn").addEventListener("click", closeArchive);
-
-    $("today-btn").addEventListener("click", () => {
-        loadPuzzle(CONFIG.LATEST_PUZZLE_ID);
-        closeArchive();
+    $("more-btn").addEventListener("click", () => {
+        renderArchive();
+        openModal("archive-modal");
     });
 
-    $("load-more-btn").addEventListener("click", loadArchivePage);
+    $("latest-btn").addEventListener("click", () => {
+        closeModal("archive-modal");
+        loadPuzzle(latestPuzzleId);
+    });
 
     $("retry-btn").addEventListener("click", () => {
-        loadPuzzle(currentPuzzleId, false);
-    });
-
-    document.querySelectorAll("[data-close]").forEach(element => {
-        element.addEventListener("click", () => {
-            $(element.dataset.close).classList.add("hidden");
-        });
-    });
-
-    document.addEventListener("keydown", event => {
-        if (event.key === "Escape") {
-            document.querySelectorAll(".modal").forEach(modal => {
-                modal.classList.add("hidden");
-            });
-
-            closeArchive();
+        if (latestPuzzleId === null) {
+            start();
+        } else {
+            loadPuzzle(currentPuzzleId ?? latestPuzzleId, false);
         }
     });
 
-    window.addEventListener("popstate", () => {
-        const params = new URLSearchParams(window.location.search);
-        const id = Number(params.get("puzzle"));
+    document.querySelectorAll("[data-close]").forEach(element => {
+        element.addEventListener("click", () => closeModal(element.dataset.close));
+    });
 
-        loadPuzzle(
-            Number.isInteger(id) && id > 0
-                ? id
-                : CONFIG.LATEST_PUZZLE_ID,
-            false
-        );
+    document.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+
+        document.querySelectorAll(".modal:not(.hidden)").forEach(modal => {
+            closeModal(modal.id);
+        });
+    });
+
+    window.addEventListener("popstate", () => {
+        if (latestPuzzleId === null) return;
+
+        const id = Number(new URLSearchParams(window.location.search).get("puzzle"));
+        loadPuzzle(Number.isInteger(id) && id > 0 ? id : latestPuzzleId, false);
     });
 }
 
-async function init() {
+async function start() {
+    showLoading();
+
+    try {
+        if (!celebrities.length) {
+            const response = await fetch(CONFIG.CELEBRITIES_URL);
+
+            if (!response.ok) throw new Error("Could not load the celebrity list.");
+
+            const list = await response.json();
+
+            celebrities = Array.isArray(list) ? buildCelebrityIndex(list) : [];
+
+            if (!celebrities.length) {
+                throw new Error("The celebrity list is empty or invalid.");
+            }
+        }
+
+        latestPuzzleId = await discoverLatestPuzzleId();
+
+        const requestedId = Number(new URLSearchParams(window.location.search).get("puzzle"));
+
+        const initialId =
+            Number.isInteger(requestedId) &&
+            requestedId >= CONFIG.FIRST_PUZZLE_ID &&
+            requestedId <= latestPuzzleId
+                ? requestedId
+                : latestPuzzleId;
+
+        renderArchive();
+        await loadPuzzle(initialId, false);
+    } catch (error) {
+        console.error("Obamdle initialization failed:", error);
+        showError(error.message);
+    }
+}
+
+function init() {
+    $("help-intro").textContent =
+        `Identify the famous person hidden in an Obamified portrait. You have ${MAX_GUESSES} guesses.`;
+
     setupEventListeners();
 
     if (window.location.protocol === "file:") {
@@ -837,38 +845,7 @@ async function init() {
         return;
     }
 
-    try {
-        const response = await fetch(CONFIG.CELEBRITIES_URL);
-
-        if (!response.ok) {
-            throw new Error("Could not load the celebrity list.");
-        }
-
-        celebrities = await response.json();
-
-        if (!Array.isArray(celebrities) || !celebrities.length) {
-            throw new Error("The celebrity list is empty or invalid.");
-        }
-
-        const params = new URLSearchParams(window.location.search);
-        const requestedId = Number(params.get("puzzle"));
-
-        const initialId =
-            Number.isInteger(requestedId) &&
-            requestedId >= CONFIG.FIRST_PUZZLE_ID &&
-            requestedId <= CONFIG.LATEST_PUZZLE_ID
-                ? requestedId
-                : CONFIG.LATEST_PUZZLE_ID;
-
-        await Promise.all([
-            loadPuzzle(initialId, false),
-            loadArchivePage()
-        ]);
-
-    } catch (error) {
-        console.error("Obamdle initialization failed:", error);
-        showError(error.message);
-    }
+    start();
 }
 
 init();
