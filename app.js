@@ -8,8 +8,8 @@ const MAX_GUESSES = 3;
 
 const REVEAL_STAGES = [
     { alpha: 0 },
-    { alpha: 0, res: 0.05 },
-    { alpha: 0.3, res: 0.14 }
+    { alpha: 0},
+    { alpha: 0 }
 ];
 
 const STORAGE_KEY = "obamdle_states_v2";
