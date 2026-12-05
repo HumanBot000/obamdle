@@ -1,94 +1,236 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Obamdle</title>
-    <link rel="stylesheet" href="style.css" />
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#111214">
+    <meta name="description" content="Guess the famous person hidden in an Obamified portrait.">
+    <title>Obamdle — The Daily Celebrity Puzzle</title>
+    <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-    <div class="header-inner">
-        <button id="help-btn" class="icon-btn" aria-label="How to play">?</button>
-        <h1>OBAMDLE</h1>
-        <button id="stats-btn" class="icon-btn" aria-label="Statistics">📊</button>
-    </div>
-</header>
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="./" aria-label="Obamdle home">
+                <span class="brand-mark">O</span>
+                <span>OBAMDLE</span>
+            </a>
 
-<main>
-    <div class="puzzle-meta">
-        <span id="puzzle-number">Puzzle #1</span>
-        <span id="step-indicator">Obamafication: 100%</span>
-    </div>
-
-    <div class="image-container">
-        <canvas id="puzzle-canvas"></canvas>
-        <img id="reveal-gif" class="hidden" src="" alt="Obamification Reveal GIF" />
-        <img id="source-image" class="hidden" alt="Original source image">
-        <div id="image-fallback" class="hidden">
-            <p>Missing puzzle assets</p>
-            <small id="fallback-path"></small>
+            <nav class="header-actions">
+                <button id="archive-btn" class="header-btn" type="button">
+                    <span>▤</span>
+                    <span class="desktop-label">Archive</span>
+                </button>
+                <button id="stats-btn" class="header-btn" type="button">
+                    <span>▥</span>
+                    <span class="desktop-label">Statistics</span>
+                </button>
+                <button id="help-btn" class="header-btn icon-only" type="button"
+                        aria-label="How to play">?</button>
+            </nav>
         </div>
+    </header>
+
+    <main class="page-layout">
+        <section class="game-column">
+            <div class="page-heading">
+                <div>
+                    <div class="eyebrow">THE DAILY CELEBRITY PUZZLE</div>
+                    <h1>Who's that person?</h1>
+                    <p class="subtitle">Six guesses. One heavily Obamified portrait.</p>
+                </div>
+                <div class="daily-badge">
+                    <span class="live-dot"></span>
+                    DAILY PUZZLE
+                </div>
+            </div>
+
+            <section class="game-card">
+                <div class="puzzle-toolbar">
+                    <div>
+                        <span class="muted-label">PUZZLE</span>
+                        <strong id="puzzle-number">#—</strong>
+                    </div>
+                    <div class="puzzle-toolbar-right">
+                        <span id="puzzle-date" class="muted-label"></span>
+                        <span id="step-indicator" class="progress-label">Loading…</span>
+                    </div>
+                </div>
+
+                <div class="image-container">
+                    <div id="image-loading" class="image-loading">
+                        <div class="spinner"></div>
+                        <span>Preparing the portrait…</span>
+                    </div>
+
+                    <canvas id="puzzle-canvas" class="hidden"></canvas>
+                    <img id="source-image" class="hidden" alt="The original portrait">
+                    <div id="image-fallback" class="hidden">
+                        <div class="fallback-icon">!</div>
+                        <h3>Couldn't load this puzzle</h3>
+                        <p id="fallback-path"></p>
+                        <button id="retry-btn" class="secondary-btn" type="button">
+                            Try again
+                        </button>
+                    </div>
+                </div>
+
+                <div class="reveal-progress">
+                    <div class="progress-track">
+                        <div id="progress-fill" class="progress-fill"></div>
+                    </div>
+                    <div class="progress-caption">
+                        <span>OBAMAFICATION</span>
+                        <span id="reveal-percentage">100%</span>
+                    </div>
+                </div>
+
+                <form id="guess-form" autocomplete="off">
+                    <div class="input-group">
+                        <label for="guess-input">YOUR GUESS</label>
+                        <div class="autocomplete-wrapper">
+                            <input
+                                type="text"
+                                id="guess-input"
+                                placeholder="Search for a famous person…"
+                                autocomplete="off"
+                                disabled
+                            >
+                            <ul id="autocomplete-list" class="autocomplete-items hidden"></ul>
+                        </div>
+                    </div>
+                    <button id="submit-btn" class="primary-btn" type="submit" disabled>
+                        Guess <span>→</span>
+                    </button>
+                </form>
+
+                <div class="guess-section">
+                    <div class="section-heading">
+                        <span>YOUR GUESSES</span>
+                        <span id="guess-counter">0 / 6</span>
+                    </div>
+                    <div id="guess-list" class="guess-list"></div>
+                </div>
+
+                <section id="result-banner" class="result-banner hidden">
+                    <div id="result-icon" class="result-icon"></div>
+                    <div>
+                        <div id="result-title" class="result-title"></div>
+                        <p id="result-answer" class="result-answer"></p>
+                    </div>
+                    <div class="result-actions">
+                        <button id="share-btn" class="primary-btn" type="button">
+                            Share result ↗
+                        </button>
+                        <button id="copy-confirm" class="copy-confirm hidden" type="button">
+                            Copied!
+                        </button>
+                    </div>
+                    <a id="wikidata-link" class="source-link hidden"
+                       target="_blank" rel="noopener noreferrer">
+                        View source information ↗
+                    </a>
+                </section>
+            </section>
+
+            <div class="game-footer">
+                <span>OBAMDLE</span>
+                <span>One puzzle every day.</span>
+            </div>
+        </section>
+
+        <aside id="archive-panel" class="archive-panel">
+            <div class="archive-heading">
+                <div>
+                    <div class="eyebrow">EXPLORE</div>
+                    <h2>Archive</h2>
+                </div>
+                <button id="close-archive-btn" class="close-archive-btn"
+                        type="button" aria-label="Close archive">×</button>
+            </div>
+
+            <button id="today-btn" class="today-btn" type="button">
+                <span>
+                    <strong>Today's puzzle</strong>
+                    <small>Jump back to the latest challenge</small>
+                </span>
+                <span>→</span>
+            </button>
+
+            <div class="archive-list-heading">
+                <span>PREVIOUS PUZZLES</span>
+                <span id="archive-count"></span>
+            </div>
+
+            <div id="archive-list" class="archive-list">
+                <div class="archive-loading">Loading archive…</div>
+            </div>
+
+            <button id="load-more-btn" class="load-more-btn hidden" type="button">
+                Load older puzzles
+            </button>
+        </aside>
+    </main>
+
+    <div id="toast" class="toast" role="status"></div>
+
+    <div id="stats-modal" class="modal hidden">
+        <div class="modal-backdrop" data-close="stats-modal"></div>
+        <section class="modal-content">
+            <button class="close-modal" data-close="stats-modal"
+                    type="button" aria-label="Close">×</button>
+            <div class="eyebrow">YOUR PERFORMANCE</div>
+            <h2>Statistics</h2>
+
+            <div class="stats-grid">
+                <div class="stat-box">
+                    <strong id="stat-played">0</strong>
+                    <span>Played</span>
+                </div>
+                <div class="stat-box">
+                    <strong id="stat-win-pct">0%</strong>
+                    <span>Win rate</span>
+                </div>
+                <div class="stat-box">
+                    <strong id="stat-streak">0</strong>
+                    <span>Current streak</span>
+                </div>
+                <div class="stat-box">
+                    <strong id="stat-max-streak">0</strong>
+                    <span>Best streak</span>
+                </div>
+            </div>
+
+            <h3>Guess distribution</h3>
+            <div id="distribution-chart" class="distribution-chart"></div>
+        </section>
     </div>
 
-    <!-- Guess Form with Autocomplete -->
-    <form id="guess-form" autocomplete="off">
-        <div class="autocomplete-wrapper">
-            <input
-                    type="text"
-                    id="guess-input"
-                    placeholder="Type a celebrity name..."
-                    aria-label="Celebrity name"
-                    disabled
-            />
-            <ul id="autocomplete-list" class="autocomplete-items hidden"></ul>
-        </div>
-        <button type="submit" id="submit-btn" disabled>Guess</button>
-    </form>
-
-    <!-- Guess History (6 Slots) -->
-    <div id="guess-list" class="guess-list"></div>
-
-    <!-- End-of-Game Banner -->
-    <div id="result-banner" class="result-banner hidden">
-        <h2 id="result-title"></h2>
-        <p id="result-answer"></p>
-        <button id="share-btn" class="primary-btn">Share Result 📋</button>
-        <p id="copy-confirm" class="copy-confirm hidden">Copied to clipboard!</p>
+    <div id="help-modal" class="modal hidden">
+        <div class="modal-backdrop" data-close="help-modal"></div>
+        <section class="modal-content">
+            <button class="close-modal" data-close="help-modal"
+                    type="button" aria-label="Close">×</button>
+            <div class="eyebrow">THE RULES</div>
+            <h2>How to play</h2>
+            <p class="modal-description">
+                Identify the famous person hidden inside an Obamified portrait.
+                You have six attempts.
+            </p>
+            <div class="instruction-list">
+                <div><span>01</span><p>Start with a heavily transformed portrait.</p></div>
+                <div><span>02</span><p>Enter a famous person's name and select a suggestion.</p></div>
+                <div><span>03</span><p>Every incorrect guess reveals more of the original image.</p></div>
+                <div><span>04</span><p>Find the person before your six attempts run out.</p></div>
+            </div>
+            <p class="modal-note">
+                New puzzles are added daily. You can also play previous puzzles
+                from the archive.
+            </p>
+        </section>
     </div>
-</main>
 
-<!-- Stats Modal -->
-<div id="stats-modal" class="modal hidden">
-    <div class="modal-content">
-        <button class="close-modal" data-close="stats-modal">&times;</button>
-        <h2>Statistics</h2>
-        <div class="stats-grid">
-            <div class="stat-box"><span id="stat-played">0</span><label>Played</label></div>
-            <div class="stat-box"><span id="stat-win-pct">0</span><label>Win %</label></div>
-            <div class="stat-box"><span id="stat-streak">0</span><label>Current Streak</label></div>
-            <div class="stat-box"><span id="stat-max-streak">0</span><label>Max Streak</label></div>
-        </div>
-        <h3>Guess Distribution</h3>
-        <div id="distribution-chart" class="distribution-chart"></div>
-    </div>
-</div>
-
-<!-- Help Modal -->
-<div id="help-modal" class="modal hidden">
-    <div class="modal-content">
-        <button class="close-modal" data-close="help-modal">&times;</button>
-        <h2>How to Play</h2>
-        <p>Guess the famous person hidden inside the Obamafied image in 6 tries.</p>
-        <ul>
-            <li>Start with a 100% Obamafied portrait.</li>
-            <li>Select a celebrity from the autocomplete list and submit.</li>
-            <li>Each wrong guess reverses the Obamafication by 20%.</li>
-            <li>A new puzzle drops every day at midnight!</li>
-        </ul>
-    </div>
-</div>
-
-<script src="app.js"></script>
+    <script src="app.js"></script>
 </body>
 </html>
